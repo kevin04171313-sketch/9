@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Card Torch Detector — Secret Picker</title>
+<style>
+body{font-family:system-ui,-apple-system,Segoe UI,Roboto,'Noto Sans KR',sans-serif;margin:0;background:#0b0b0f;color:#eaeaea;display:flex;flex-direction:column;align-items:center;gap:12px;padding:14px}
+header{width:100%;max-width:880px;display:flex;justify-content:space-between;align-items:center}
+h1{font-size:18px;margin:0}
+main{width:100%;max-width:880px;background:#111214;padding:12px;border-radius:12px;box-shadow:0 6px 18px rgba(0,0,0,.6)}
+video{width:100%;height:auto;border-radius:8px;background:#000}
+.controls{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+button, input[type=range], select{padding:8px 12px;border-radius:8px;border:0;background:#1e1f23;color:#fff;cursor:pointer}
+label{font-size:13px}
+.status{margin-top:10px;font-size:13px}
+.small{font-size:12px;color:#bdbdbd}
+footer{font-size:12px;color:#999;margin-top:8px}
+canvas{display:none}
+#secretPanel{position:fixed;right:8px;top:8px;width:260px;background:rgba(20,20,22,0.95);border-radius:10px;padding:10px;box-shadow:0 6px 18px rgba(0,0,0,.7);display:none;z-index:9999}
+#miniDot{position:fixed;right:10px;top:10px;width:12px;height:12px;border-radius:50%;background:transparent;z-index:9998;pointer-events:none}
+.cardPreview{width:72px;height:100px;border-radius:6px;background:#fff;color:#000;display:flex;align-items:center;justify-content:center;font-weight:700}
+.row{display:flex;gap:6px;align-items:center}
+.secret-list{max-height:120px;overflow:auto;margin-top:6px;border-radius:8px;padding:6px;background:rgba(255,255,255,0.03)}
+.secret-item{font-size:13px;padding:6px;border-radius:6px;display:flex;justify-content:space-between;align-items:center}
+</style>
+</head>
+<body>
+<header>
+<h1>Card Torch Detector — Secret Picker</h1>
+<div class="small">관객 카드를 직접 선택해 비밀로 설정할 수 있습니다. 3번 탭으로 비밀 패널 열기.</div>
+</header>
+<main>
+<video id="video" autoplay playsinline></video>
+<div class="controls">
+<button id="startCam">카메라 시작</button>
+<button id="captureRef" disabled>참조 카드 캡쳐 (관객용)</button>
+<button id="startDetect" disabled>검색 시작</button>
+<button id="stopDetect" disabled>검색 중지</button>
+<button id="toggleTorch" disabled>후레시 켜기/끄기</button>
+</div>
+<div style="display:flex;gap:12px;align-items:center;margin-top:10px;flex-wrap:wrap">
+<label>민감도(임계값): <span id="thVal">0.18</span></label>
+<input id="threshold" type="range" min="0.02" max="0.50" step="0.01" value="0.18">
+<label class="small">프레임 간격(ms):</label>
+<input id="interval" type="number" min="50" max="2000" value="200" style="width:90px;padding:8px;border-radius:8px;border:0;background:#1e1f23;color:#fff">
+<label class="small">디버그 보기</label>
+<input id="debug" type="checkbox">
+</div>
+<div class="status" id="status">상태: 대기중</div>
+<canvas id="canvasRef"></canvas>
+<canvas id="canvasFrame"></canvas>
+</main>
+<div id="miniDot"></div>
+<div id="secretPanel" aria-hidden="true">
+<div class="hint">(비밀) 3번 탭으로 열기 — 카드 직접 선택 → 비밀로 저장</div>
+<div class="row">
+<select id="rankSelect" aria-label="rank">
+<option value="A">A</option><option value="2">2</option><option value="3">3</option><option value="4">4</option>
+<option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option>
+<option value="9">9</option><option value="10">10</option><option value="J">J</option>
+<option value="Q">Q</option><option value="K">K</option>
+</select>
+<select id="suitSelect" aria-label="suit">
+<option value="spades">♠</option><option value="hearts">♥</option>
+<option value="diamonds">♦</option><option value="clubs">♣</option>
+</select>
+<button id="setSecretCard">비밀 카드 설정</button>
+</div>
+<div style="margin-top:8px;display:flex;gap:8px;align-items:center">
+<div class="cardPreview" id="cardPreview">A♠</div>
+<div>
+<button id="secretStart" disabled>비밀 검색 시작</button>
+<button id="secretStop" disabled>비밀 검색 중지</button>
+</div>
+</div>
+<div style="margin-top:8px;font-size:12px;color:#9aa0a6">여러 카드를 저장하려면 반복해서 '비밀 카드 설정'을 누르세요.</div>
+<div class="secret-list" id="secretList"></div>
+<div style="margin-top:8px">
+<button id="stealthToggle">스텔스 모드: 진동만 (OFF)</button>
+</div>
+</div>
+<footer>주의: 브라우저/기기 지원에 따라 토치/진동 기능 작동이 다릅니다. Android Chrome에서 권장.</footer>
+
+<script>
+const video = document.getElementById('video');
+const startCamBtn = document.getElementById('startCam');
+const captureRefBtn = document.getElementById('captureRef');
+const startDetectBtn = document.getElementById('startDetect');
+const stopDetectBtn = document.getElementById('stopDetect');
+const toggleTorchBtn = document.getElementById('toggleTorch');
+const thresholdInput = document.getElementById('threshold');
+const thVal = document.getElementById('thVal');
+const intervalInput = document.getElementById('interval');
+const status = document.getElementById('status');
+const debugCheckbox = document.getElementById('debug');
+const secretPanel = document.getElementById('secretPanel');
+const rankSelect = document.getElementById('rankSelect');
+const suitSelect = document.getElementById('suitSelect');
+const setSecretCardBtn = document.getElementById('setSecretCard');
+const cardPreview = document.getElementById('cardPreview');
+const secretStart = document.getElementById('secretStart');
+const secretStop = document.getElementById('secretStop');
+const secretList = document.getElementById('secretList');
+const stealthToggle = document.getElementById('stealthToggle');
+const miniDot = document.getElementById('miniDot');
+const canvasRef = document.getElementById('canvasRef');
+const canvasFrame = document.getElementById('canvasFrame');
+const ctxRef = canvasRef.getContext('2d');
+const ctxFrame = canvasFrame.getContext('2d');
+
+let stream=null, track=null, imageCapture=null, torchOn=false;
+let secretCards=[], detectTimer=null, stealthMode=false, secretModeActive=false;
+let refW=64, refH=96;
+
+function log(s){ status.textContent='상태: '+s }
+
+async function startCamera() {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}},audio:false});
+    video.srcObject=stream; track=stream.getVideoTracks()[0];
+    try{imageCapture=new ImageCapture(track);}catch(e){imageCapture=null;}
+    captureRefBtn.disabled=false;
+    toggleTorchBtn.disabled=!('ImageCapture' in window) && !(track && track.getCapabilities && track.applyConstraints);
+    log('카메라 실행됨 (후면카메라)');
+  } catch(e){
+    console.warn('후면 카메라 실패, 전면 시도:', e);
+    try{
+      stream = await navigator.mediaDevices.get
